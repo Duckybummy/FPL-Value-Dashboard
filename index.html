@@ -1,0 +1,867 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FPL fair-price dashboard</title>
+<meta name="description" content="Model-based fair prices for Fantasy Premier League players compared with their FPL prices, updated after every gameweek.">
+<style>
+:root {
+  --color-fg: #1f1e1d; --color-fg-muted: #6b6a66; --color-bg: #faf9f5; --color-panel: #ffffff; --color-border-line: #e5e3dc;
+  --color-ok: #2e7d4f; --color-warn: #b7791f; --color-bad: #c0392b;
+  --font-anthropic-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-anthropic-serif: Georgia, "Times New Roman", serif;
+  --cds-font-size-caption: 12px; --cds-font-size-body: 15px; --cds-font-size-heading: 17px; --cds-font-size-title: 28px;
+  --cds-font-weight-medium: 600;
+  --cds-gap-xs: 4px; --cds-gap-sm: 8px; --cds-gap-md: 12px; --cds-gap-lg: 20px; --cds-gap-xl: 32px;
+  --cds-pad-xs: 4px; --cds-pad-sm: 8px; --cds-pad-md: 12px; --cds-pad-lg: 18px; --cds-pad-xl: 28px;
+  --cds-radius: 8px;
+  --cds-chart-muted: #b9b6ad; --cds-chart-grid: #ecebe6; --cds-chart-axis: #c9c6bd; --cds-chart-reference: #8f8c84;
+  --cds-chart-status-critical: #c0392b;
+  --cds-surface-popover: #ffffff; --cds-border: #dcd9d0; --cds-shadow-popover: 0 4px 14px rgba(0,0,0,.12); --cds-text-secondary: #6b6a66;
+  --c0: #2f6fdf; --c1: #e07b39; --c2: #2e9e6a; --c3: #c2417a; --c4: #8a63d2;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-fg: #ecebe6; --color-fg-muted: #a5a39b; --color-bg: #1b1b19; --color-panel: #242422; --color-border-line: #3a3936;
+    --color-ok: #5cc28a; --color-bad: #ef6b5b; --cds-chart-muted: #6d6b65; --cds-chart-grid: #2f2f2c; --cds-chart-axis: #4a4945;
+    --cds-chart-reference: #8a8780; --cds-surface-popover: #2c2c29; --cds-border: #45443f; --cds-text-secondary: #a5a39b;
+    --c0: #6ea0ff; --c1: #f0a066; --c2: #5cc28a; --c3: #e07aa8; --c4: #b197f0;
+  }
+}
+html, body { margin: 0; background: var(--color-bg); color: var(--color-fg); font-family: var(--font-anthropic-sans); }
+#dash-root { max-width: 1280px; margin: 0 auto; padding: 24px 16px 48px; }
+.dash-select { font: inherit; font-size: 13px; padding: 6px 28px 6px 10px; border-radius: 8px; border: 1px solid var(--color-border-line);
+  background-color: var(--color-panel); color: var(--color-fg); appearance: none; -webkit-appearance: none;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: calc(100% - 15px) 55%, calc(100% - 10px) 55%; background-size: 5px 5px; background-repeat: no-repeat; max-width: 100%; }
+.dash-skeleton:empty { min-height: 1em; background: var(--color-border-line); border-radius: 4px; }
+footer.site { max-width: 1280px; margin: 0 auto; padding: 0 16px 32px; font-size: 12px; color: var(--color-fg-muted); }
+footer.site a { color: inherit; }
+</style>
+<script>
+window.FP_DATASETS = {"proj26": "data/projections_2026_27.json", "hist26": "data/history_2026_27.json", "fixtures26": "data/fixtures_2026_27.json", "proj": "data/projections.json", "hist": "data/history.json", "fixtures": "data/fixtures.json", "proj24": "data/projections_2024_25.json", "hist24": "data/history_2024_25.json", "fixtures24": "data/fixtures_2024_25.json"};
+window.FP_PARAM_DEFAULTS = {"season": "2026-27", "gw": 99, "decay": 0.85, "repl": 0.5, "cap": 1, "risk": 0.3, "perpos": 1, "compare": []};
+</script>
+<script src="d3.min.js"></script>
+<script src="dash-shim.js"></script>
+</head>
+<body>
+<div id="dash-root">
+<style>
+.fp { display: grid; gap: var(--cds-gap-lg); font-family: var(--font-anthropic-sans); color: var(--color-fg); }
+.fp h1 { font-family: var(--font-anthropic-serif); font-weight: 400; font-size: var(--cds-font-size-title); margin: 0; }
+.fp h2 { font-size: var(--cds-font-size-heading); font-weight: var(--cds-font-weight-medium); margin: 0 0 var(--cds-gap-xs); }
+.fp .sub { color: var(--color-fg-muted); font-size: var(--cds-font-size-caption); margin: 0 0 var(--cds-gap-md); }
+.fp .lead { font-size: var(--cds-font-size-body); margin: var(--cds-gap-xs) 0 0; max-width: 70ch; }
+.fp .card { background: var(--color-panel); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: var(--cds-pad-lg); min-width: 0; }
+.fp .grid2 { display: grid; gap: var(--cds-gap-lg); grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); }
+.fp .controls { display: grid; gap: var(--cds-gap-md) var(--cds-gap-lg); grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); align-items: start; }
+.fp .ctl { display: grid; gap: 4px; font-size: var(--cds-font-size-caption); min-width: 0; align-content: start; }
+.fp .ctl > * { min-width: 0; overflow-wrap: anywhere; }
+.fp .ctl label.chk { display: flex; justify-content: flex-start; align-items: flex-start; }
+.fp .ctl label { color: var(--color-fg-muted); display: flex; justify-content: space-between; gap: 8px; }
+.fp .ctl .val { color: var(--color-fg); font-variant-numeric: tabular-nums; white-space: nowrap; flex: none; overflow-wrap: normal; }
+.fp .ctl input[type=range] { width: 100%; }
+.fp .hint { color: var(--color-fg-muted); font-size: var(--cds-font-size-caption); }
+.fp .btn { font: inherit; font-size: var(--cds-font-size-caption); padding: 6px 12px; border-radius: var(--cds-radius); border: 1px solid var(--color-border-line); background: var(--color-bg); color: var(--color-fg); cursor: pointer; }
+.fp .row { display: flex; flex-wrap: wrap; gap: var(--cds-gap-sm); align-items: center; margin-bottom: var(--cds-gap-sm); }
+.fp .tbl-wrap { overflow-x: auto; }
+.fp .tbl-scroll { max-height: 460px; overflow: auto; border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); }
+.fp .tbl-scroll thead th { position: sticky; top: 0; background: var(--color-panel); z-index: 1; }
+.fp .chk { display: inline-flex; gap: 6px; align-items: center; font-size: var(--cds-font-size-caption); cursor: pointer; }
+.fp .zoombar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: var(--cds-gap-xs); }
+.fp .chart.zoomable svg { cursor: grab; touch-action: none; }
+.fp .chart .lbl { fill: var(--color-fg); font-size: 10px; pointer-events: none; }
+.fp details.picks { margin: var(--cds-gap-sm) 0; }
+.fp details.picks summary { cursor: pointer; margin-bottom: var(--cds-gap-xs); }
+.fp .summary { font-size: var(--cds-font-size-body); margin: 0 0 var(--cds-gap-sm); }
+.fp table { border-collapse: collapse; width: 100%; font-size: var(--cds-font-size-caption); font-variant-numeric: tabular-nums; }
+.fp th { text-align: left; color: var(--color-fg-muted); font-weight: var(--cds-font-weight-medium); padding: 6px 8px; border-bottom: 1px solid var(--color-border-line); white-space: nowrap; }
+.fp td { padding: 6px 8px; border-bottom: 1px solid var(--color-border-line); white-space: nowrap; }
+.fp th.n, .fp td.n { text-align: right; }
+.fp tbody tr { cursor: pointer; }
+.fp tbody tr:hover { background: var(--color-bg); }
+.fp tr.sel { outline: 2px solid var(--color-fg-muted); outline-offset: -2px; }
+.fp .pos { color: var(--cds-text-secondary); }
+.fp .good { color: var(--color-ok); }
+.fp .bad { color: var(--color-bad); }
+.fp .chart { position: relative; min-height: 320px; }
+.fp .chart.short { min-height: 260px; }
+.fp .chart svg { display: block; width: 100%; }
+.fp .chart text { fill: var(--cds-text-secondary); font-size: 11px; }
+.fp .chart .tick line { stroke: var(--cds-chart-grid); }
+.fp .chart .domain { stroke: var(--cds-chart-axis); }
+.fp .tip { position: absolute; pointer-events: none; background: var(--cds-surface-popover); border: 1px solid var(--cds-border); box-shadow: var(--cds-shadow-popover); border-radius: var(--cds-radius); padding: 6px 8px; font-size: var(--cds-font-size-caption); white-space: nowrap; z-index: 2; }
+.fp .legend { display: flex; flex-wrap: wrap; gap: var(--cds-gap-md); font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); margin-top: var(--cds-gap-xs); }
+.fp .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+.fp .fx td { text-align: center; padding: 4px; }
+.fp .fx td:first-child { text-align: left; font-weight: var(--cds-font-weight-medium); }
+.fp .fx .cell { border-radius: 4px; padding: 3px 4px; }
+.fp .fx .cell small { display: block; color: var(--color-fg-muted); font-size: 10px; }
+.fp .show { border: 0; padding: 0; margin: 0 0 var(--cds-gap-sm); display: flex; flex-wrap: wrap; gap: var(--cds-gap-xs) var(--cds-gap-md); align-items: center; font-size: var(--cds-font-size-caption); }
+.fp .show label { display: inline-flex; gap: 5px; align-items: center; cursor: pointer; }
+.fp .show .ls { color: var(--color-fg-muted); letter-spacing: -1px; }
+.fp .panel-title { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); margin: var(--cds-gap-sm) 0 2px; }
+.fp details { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
+.fp details p, .fp details li { max-width: 80ch; }
+.fp .err { color: var(--color-bad); font-size: var(--cds-font-size-caption); }
+</style>
+
+<div class="fp">
+  <header id="top">
+    <h1>FPL fair-price dashboard</h1>
+    <p class="lead" data-draw="takeaway">—</p>
+  </header>
+
+  <section class="card" id="formula">
+    <h2>Formula inputs</h2>
+    <p class="sub">Fair price = position minimum + (weighted xPts + captaincy premium − replacement xPts) × £ per point. Changes recalculate every gameweek instantly.</p>
+    <div class="controls">
+      <div class="ctl">
+        <label for="c-season">Season</label>
+        <select id="c-season" class="dash-select">
+          <option value="2026-27">2026/27 (live)</option>
+          <option value="2025-26">2025/26</option>
+          <option value="2024-25">2024/25</option>
+        </select>
+        <span class="hint" data-draw="seasonnote">—</span>
+      </div>
+      <div class="ctl">
+        <label for="c-gw">Decision point (deadline of gameweek) <span class="val" data-draw="v-gw">—</span></label>
+        <input id="c-gw" type="range" min="2" max="38" step="1" value="10" data-param="gw">
+        <label class="chk" for="c-hind" style="justify-content: flex-start"><input type="checkbox" id="c-hind"> Show results after this deadline (hindsight)</label>
+        <span class="hint">Off: the player history only shows what was known at this deadline.</span>
+      </div>
+      <div class="ctl">
+        <label for="c-decay">Weight on later fixtures <span class="val" data-draw="v-decay">—</span></label>
+        <input id="c-decay" type="range" min="0.5" max="1" step="0.05" value="0.85" data-param="decay">
+        <span class="hint">1 = all six weighted equally; lower favours the next one or two.</span>
+      </div>
+      <div class="ctl">
+        <label for="c-repl">Replacement level (percentile of cheap starters) <span class="val" data-draw="v-repl">—</span></label>
+        <input id="c-repl" type="range" min="0.1" max="0.9" step="0.05" value="0.5" data-param="repl">
+        <span class="hint">Points a minimum-price nailed starter gives you for free.</span>
+      </div>
+      <div class="ctl">
+        <label for="c-cap">Captaincy premium <span class="val" data-draw="v-cap">—</span></label>
+        <input id="c-cap" type="range" min="0" max="2" step="0.1" value="1" data-param="cap">
+        <span class="hint">Extra credit per point above the 10th-best projected player.</span>
+      </div>
+      <div class="ctl">
+        <label for="c-risk">Minutes-risk discount <span class="val" data-draw="v-risk">—</span></label>
+        <input id="c-risk" type="range" min="0" max="1" step="0.05" value="0.3" data-param="risk">
+        <span class="hint">How hard to mark down rotation risks and doubtful players.</span>
+      </div>
+      <div class="ctl">
+        <label for="c-perpos">£ per point</label>
+        <select id="c-perpos" class="dash-select" data-param="perpos">
+          <option value="1">Set separately for each position</option>
+          <option value="0">One rate for all positions</option>
+        </select>
+        <button class="btn" id="reset" type="button">Reset to defaults</button>
+      </div>
+    </div>
+  </section>
+
+  <div class="grid2">
+    <section class="card" id="ranking" data-embeddable>
+      <h2>Most mispriced players at this deadline</h2>
+      <p class="sub">The full list, ranked by gap. Scroll for the rest: with "Most overpriced" the most underpriced players are at the bottom. Click a player to see their history below.</p>
+      <div class="row">
+        <select class="dash-select" id="f-sort" aria-label="Sort">
+          <option value="under">Most underpriced</option>
+          <option value="over">Most overpriced</option>
+        </select>
+        <select class="dash-select" id="f-pos" aria-label="Position">
+          <option value="">All positions</option>
+          <option value="GK">Goalkeepers</option>
+          <option value="DEF">Defenders</option>
+          <option value="MID">Midfielders</option>
+          <option value="FWD">Forwards</option>
+        </select>
+        <label class="chk"><input type="checkbox" id="f-nailed" checked> Regular starters only</label>
+        <span class="hint" data-draw="tablecount">—</span>
+      </div>
+      <div class="tbl-scroll">
+        <table data-source="fair" data-row-key="id">
+          <thead><tr>
+            <th class="n">#</th><th data-field="name">Player</th><th data-field="pos">Pos</th><th data-field="team">Team</th>
+            <th class="n" data-field="price">FPL price</th><th class="n" data-field="fair">Fair price</th>
+            <th class="n" data-field="gap">Gap</th><th class="n" data-field="W">xPts (6 GW)</th><th class="n" data-field="own">Owned %</th>
+          </tr></thead>
+          <tbody data-draw="table" class="dash-skeleton"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card" id="scatter-card" data-embeddable>
+      <h2>Fair price against FPL price</h2>
+      <p class="sub">Each dot is a player in the list. Above the line, FPL is charging less than the player is worth. Scroll or pinch to zoom, drag to pan; names appear when zoomed in.</p>
+      <div class="zoombar">
+        <button class="btn" type="button" data-zoom="in" aria-label="Zoom in">+</button>
+        <button class="btn" type="button" data-zoom="out" aria-label="Zoom out">−</button>
+        <button class="btn" type="button" data-zoom="reset">Reset zoom</button>
+      </div>
+      <div class="chart zoomable" data-draw="scatter" data-source="fair"></div>
+      <div class="legend">
+        <span><span class="sw" data-draw="sw0"></span>GK</span>
+        <span><span class="sw" data-draw="sw1"></span>DEF</span>
+        <span><span class="sw" data-draw="sw2"></span>MID</span>
+        <span><span class="sw" data-draw="sw3"></span>FWD</span>
+      </div>
+    </section>
+  </div>
+
+  <section class="card" id="history" data-embeddable>
+    <h2>Player history and comparison</h2>
+    <p class="sub">Fair price at each deadline uses the formula inputs above. Add up to three more players to overlay their histories.</p>
+    <div class="row">
+      <select class="dash-select" data-draw="player" aria-label="Player" data-source="projS"></select>
+      <select class="dash-select" data-draw="addcmp" aria-label="Add a player to compare" data-source="projS"></select>
+    </div>
+    <fieldset class="show" aria-label="What to display">
+      <span class="hint">Show:</span>
+      <label><input type="checkbox" data-metric="fair" checked> Fair price <span class="ls">━━</span></label>
+      <label><input type="checkbox" data-metric="price" checked> FPL price <span class="ls">╍╍</span></label>
+      <label><input type="checkbox" data-metric="gap"> Value gap <span class="ls">┈┈</span></label>
+      <label><input type="checkbox" data-metric="points" checked> Gameweek points <span class="ls">▮</span></label>
+      <label><input type="checkbox" data-metric="cum"> Total points <span class="ls">━━</span></label>
+    </fieldset>
+    <div class="legend" data-draw="histlegend"></div>
+    <div class="chart" data-draw="histchart" data-source="fairHist"></div>
+    <p class="hint" data-draw="histkey">—</p>
+  </section>
+
+  <section class="card" id="fixtures" data-embeddable>
+    <h2>Upcoming fixtures from this deadline</h2>
+    <p class="sub">Next six gameweeks. Green is easier, red is harder (FPL difficulty rating). Small numbers are the model's expected goals for – against.</p>
+    <div class="tbl-wrap">
+      <table class="fx" data-source="fixS">
+        <thead data-draw="fxhead"></thead>
+        <tbody data-draw="fxbody" class="dash-skeleton"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card" id="validation" data-embeddable>
+    <h2>Does the formula work? What happened after this deadline</h2>
+    <p class="sub">At the chosen deadline, the formula (with your inputs above) picks the 20 most underpriced and 20 most overpriced regular starters. The lines track the points each group then actually scored per £m of FPL price, added up gameweek by gameweek to the end of the season, against all regular starters.</p>
+    <p class="summary" data-draw="fwdsummary" data-source="forward">—</p>
+    <div class="chart short" data-draw="fwdchart" data-source="forward"></div>
+    <div class="legend">
+      <span><span class="sw" data-draw="sw-top"></span>20 most underpriced</span>
+      <span><span class="sw" style="background: var(--cds-chart-muted)"></span>All regular starters</span>
+      <span><span class="sw" data-draw="sw-bot"></span>20 most overpriced</span>
+    </div>
+    <details class="picks">
+      <summary>The 40 picks at this deadline and what they scored</summary>
+      <div class="tbl-scroll">
+        <table data-source="picks" data-row-key="id">
+          <thead><tr>
+            <th data-field="group">Group</th><th data-field="name">Player</th><th data-field="pos">Pos</th><th data-field="team">Team</th>
+            <th class="n" data-field="price">FPL price</th><th class="n" data-field="fair">Fair price</th>
+            <th class="n" data-field="pts6">Pts next 6 GW</th><th class="n" data-field="ptsrest">Pts rest of season</th>
+          </tr></thead>
+          <tbody data-draw="pickstable"></tbody>
+        </table>
+      </div>
+    </details>
+    <h2 style="margin-top: var(--cds-gap-lg)">Repeating the test at every deadline from here on</h2>
+    <p class="sub">The same 20-v-20 test re-run at the chosen deadline and every later one (to GW33, the last with six gameweeks left), using your inputs above. Each point is the next six gameweeks' points per £m from that deadline.</p>
+    <p class="summary" data-draw="valsummary" data-source="rolling">—</p>
+    <div class="chart short" data-draw="valchart" data-source="rolling"></div>
+  </section>
+
+  <details id="method">
+    <summary>How the numbers are worked out</summary>
+    <ul>
+      <li><b>xPts</b>: the model's expected FPL points for each of the next six gameweeks, using only data available before the deadline. It covers minutes, xG and xA per 90 adjusted for opponent, clean sheets and goals conceded from a team strength model, defensive contributions, saves, bonus and cards. Double gameweeks add up and blanks score zero.</li>
+      <li><b>Weighted xPts</b>: later fixtures are discounted by the "weight on later fixtures" setting, then scaled back to a six-gameweek total.</li>
+      <li><b>Minutes-risk discount</b>: xPts × (1 − discount × (1 − start rate)).</li>
+      <li><b>Replacement</b>: the chosen percentile of weighted xPts among nailed starters priced within £0.5m of their position's minimum (£4.0m GK and DEF, £4.5m MID and FWD).</li>
+      <li><b>£ per point</b>: fitted so that, across nailed players above replacement, fair prices match FPL prices on average. This means the gap measures mispricing relative to FPL's own scale.</li>
+      <li><b>Captaincy premium</b>: points above the 10th-best player that gameweek count extra, because those players are the ones you captain.</li>
+      <li>The backtest found that underpriced players clearly outscored overpriced ones per £m. However, the gap only weakly predicts FPL price rises, because those follow transfer demand.</li>
+    </ul>
+  </details>
+</div>
+
+<script>
+// fixed defaults for the formula controls (mirrors fair_price.py DEFAULTS)
+window.fpSeason = () => { const v = dash.params().season; return v === '2024-25' || v === '2025-26' ? v : '2026-27'; };
+dash.calc('projS', {title: 'Projections for the chosen season', description: 'The model projections for whichever season is picked.', inputs: ['proj26', 'proj', 'proj24'],
+  fn: (live, a, b) => { const v = dash.params().season; return v === '2024-25' ? b : v === '2025-26' ? a : live; }});
+dash.calc('histS', {title: 'Price and points for the chosen season', description: 'FPL price and points by gameweek for whichever season is picked.', inputs: ['hist26', 'hist', 'hist24'],
+  fn: (live, a, b) => { const v = dash.params().season; return v === '2024-25' ? b : v === '2025-26' ? a : live; }});
+dash.calc('fixS', {title: 'Fixtures for the chosen season', description: 'Upcoming fixtures by deadline for whichever season is picked.', inputs: ['fixtures26', 'fixtures', 'fixtures24'],
+  fn: (live, a, b) => { const v = dash.params().season; return v === '2024-25' ? b : v === '2025-26' ? a : live; }});
+document.querySelectorAll('.fp #c-season').forEach((sel) => {
+  sel.value = window.fpSeason();
+  sel.addEventListener('change', () => dash.setParams({season: sel.value, player: null, compare: [], gw: sel.value === '2026-27' ? 99 : 10}));
+});
+dash.onData(() => {
+  const f = dash.data('fair'); if (f.status !== 'ok' || !f.data.length) return;
+  document.querySelectorAll('.fp #c-gw').forEach((el) => { if (document.activeElement !== el && Number(el.value) !== f.data[0].gw) el.value = String(f.data[0].gw); });
+  document.querySelectorAll('.fp #c-season').forEach((el) => { if (el.value !== window.fpSeason()) el.value = window.fpSeason(); });
+});
+// the deadline actually used: the chosen one, capped at the latest deadline the season has data for
+window.fpGw = () => { const f = dash.data('fair'); return f.status === 'ok' && f.data.length ? f.data[0].gw : window.fpParam('gw'); };
+window.FP_DEFAULTS = {gw: 10, decay: 0.85, repl: 0.5, cap: 1, risk: 0.3, perpos: 1, player: 283};
+window.fpParam = (k) => { const p = dash.params(); const v = p[k]; return (v === undefined || v === null || v === '') ? window.FP_DEFAULTS[k] : Number(v); };
+window.fpMoney = (v) => v == null ? '—' : '£' + v.toFixed(1) + 'm';
+window.fpTip = (el) => { let t = el.querySelector('.tip'); if (!t) { t = document.createElement('div'); t.className = 'tip'; t.hidden = true; el.appendChild(t); } return t; };
+
+dash.calc('fairAll', {
+  title: 'Fair prices at every deadline',
+  description: 'Applies the fair-price formula, with the current formula inputs, to every player at every gameweek deadline.',
+  inputs: ['projS'],
+  fn: (proj) => {
+    const P = dash.params(), D = {decay: 0.85, repl: 0.5, cap: 1, risk: 0.3, perpos: 1};
+    const num = (k) => (P[k] === undefined || P[k] === null || P[k] === '') ? D[k] : Number(P[k]);
+    const decay = num('decay'), replPct = num('repl'), cap = num('cap'), risk = num('risk'), perpos = num('perpos') === 1;
+    const MIN = {GK: 4.0, DEF: 4.0, MID: 4.5, FWD: 4.5}, TOPN = 10;
+    const q = (arr, p) => { if (!arr.length) return 0; const a = [...arr].sort((x, y) => x - y); const i = (a.length - 1) * p, lo = Math.floor(i), hi = Math.ceil(i); return a[lo] + (a[hi] - a[lo]) * (i - lo); };
+    const byGw = d3.group(proj, (r) => +r.gw);
+    const out = [];
+    for (const [gw, rows] of byGw) {
+      const ps = rows.map((r) => {
+        let n = 0, d = 0;
+        for (let k = 0; k < 6; k++) { const x = r['x' + k]; if (x !== null && x !== undefined) { n += Math.pow(decay, k) * +x; d += Math.pow(decay, k); } }
+        const W = d > 0 ? n / d * 6 : 0;
+        const ps_ = Math.min(1, Math.max(0, +r.p_start));
+        return {gw, id: +r.id, name: r.name, pos: r.pos, team: r.team, price: +r.price, own: +r.own, p_start: +r.p_start, W, Wa: W * (1 - risk * (1 - ps_)), nailed: +r.p_start >= 0.6};
+      });
+      const repl = {};
+      for (const pos of Object.keys(MIN)) {
+        const nail = ps.filter((r) => r.nailed && r.pos === pos);
+        const cheap = nail.filter((r) => r.price <= MIN[pos] + 0.5).map((r) => r.Wa);
+        repl[pos] = cheap.length >= 3 ? q(cheap, replPct) : q(nail.map((r) => r.Wa), 0.1);
+      }
+      const sorted = ps.map((r) => r.Wa).sort((a, b) => b - a);
+      const thresh = sorted[Math.min(TOPN, sorted.length) - 1] ?? 0;
+      for (const r of ps) { r.cap_bonus = cap * Math.max(0, r.Wa - thresh); r.par = r.Wa - repl[r.pos] + r.cap_bonus; }
+      const fit = (arr) => { let a = 0, b = 0; for (const r of arr) { a += r.par * (r.price - MIN[r.pos]); b += r.par * r.par; } return a / Math.max(b, 1e-9); };
+      const pool = ps.filter((r) => r.nailed && r.par > 0);
+      const glob = fit(pool), rate = {};
+      for (const pos of Object.keys(MIN)) { const g = pool.filter((r) => r.pos === pos); rate[pos] = perpos && g.length >= 5 ? fit(g) : glob; }
+      for (const r of ps) {
+        const fair = Math.max(MIN[r.pos], MIN[r.pos] + r.par * rate[r.pos]);
+        out.push({gw, id: r.id, name: r.name, pos: r.pos, team: r.team, price: r.price, own: r.own, p_start: r.p_start, nailed: r.nailed,
+          W: Math.round(r.W * 10) / 10, fair: Math.round(fair * 10) / 10, gap: Math.round((fair - r.price) * 10) / 10});
+      }
+    }
+    return out;
+  }
+});
+
+dash.calc('fair', {
+  title: 'Fair prices at the chosen deadline',
+  description: 'Rows of the fair-price calculation for the chosen gameweek: regular starters first, most underpriced first.',
+  inputs: ['fairAll'],
+  fn: (all) => {
+    const v = dash.params().gw; const gw = (v === undefined || v === null || v === '') ? 10 : Number(v);
+    const maxGw = all.reduce((m, r) => Math.max(m, r.gw), 0);
+    const g = Math.min(gw, maxGw);
+    return all.filter((r) => r.gw === g).sort((a, b) => (b.nailed - a.nailed) || (b.gap - a.gap));
+  }
+});
+
+dash.calc('fairHist', {
+  title: 'Chosen player across the season',
+  description: 'FPL price and fair price at each deadline for the chosen player, with the points they actually scored that gameweek.',
+  inputs: ['fairAll', 'histS'],
+  fn: (all, hist) => {
+    const P = dash.params();
+    const gwSel = Math.min((P.gw === undefined || P.gw === null || P.gw === '') ? 10 : Number(P.gw), all.reduce((m, r) => Math.max(m, r.gw), 0));
+    let main = (P.player === undefined || P.player === null || P.player === '') ? null : Number(P.player);
+    if (main === null || !all.some((r) => r.id === main)) {
+      const top = all.filter((r) => r.gw === gwSel && r.nailed).sort((a, b) => b.gap - a.gap)[0];
+      if (top) main = top.id;
+    }
+    const cmp = (Array.isArray(P.compare) ? P.compare : []).map(Number).filter((id) => id !== main).slice(0, 3);
+    const ids = [main, ...cmp];
+    const out = [];
+    ids.forEach((id, order) => {
+      const pts = new Map(hist.filter((h) => +h.id === id).map((h) => [+h.gw, +h.points]));
+      let cum = d3.sum(hist.filter((h) => +h.id === id && +h.gw < 2), (h) => +h.points);
+      for (const r of all.filter((a) => a.id === id).sort((a, b) => a.gw - b.gw)) {
+        const p = pts.get(r.gw) ?? 0; cum += p;
+        out.push({key: id + '-' + r.gw, id, order, gw: r.gw, name: r.name, team: r.team, price: r.price, fair: r.fair, gap: r.gap, points: p, cum_points: cum});
+      }
+    });
+    return out;
+  }
+});
+
+dash.calc('picks', {
+  title: 'Underpriced and overpriced picks at the chosen deadline',
+  description: 'The 20 most underpriced and 20 most overpriced regular starters by the fair-price formula at the chosen deadline, with the points they actually scored afterwards.',
+  inputs: ['fair', 'histS'],
+  fn: (fair, hist) => {
+    const gw = fair.length ? fair[0].gw : 10;
+    const nailed = fair.filter((r) => r.nailed);
+    const under = [...nailed].sort((a, b) => b.gap - a.gap).slice(0, 20);
+    const over = [...nailed].sort((a, b) => a.gap - b.gap).slice(0, 20);
+    const pts = d3.rollup(hist.filter((h) => +h.gw >= gw), (hs) => ({p6: d3.sum(hs.filter((h) => +h.gw < gw + 6), (h) => +h.points), rest: d3.sum(hs, (h) => +h.points)}), (h) => +h.id);
+    const row = (r, group) => ({id: r.id, group, name: r.name, pos: r.pos, team: r.team, price: r.price, fair: r.fair, gap: r.gap,
+      pts6: pts.get(r.id)?.p6 ?? 0, ptsrest: pts.get(r.id)?.rest ?? 0});
+    return [...under.map((r) => row(r, 'Underpriced')), ...over.map((r) => row(r, 'Overpriced'))];
+  }
+});
+
+dash.calc('forward', {
+  title: 'Points per £m after the chosen deadline',
+  description: 'For each gameweek from the chosen deadline to the end of the season: total points scored since the deadline divided by FPL price, averaged over each group of players.',
+  inputs: ['fair', 'picks', 'histS'],
+  fn: (fair, picks, hist) => {
+    const gw = fair.length ? fair[0].gw : 10;
+    const lastGw = hist.reduce((m, h) => Math.max(m, +h.gw), 0);
+    const groups = {under: picks.filter((r) => r.group === 'Underpriced'), over: picks.filter((r) => r.group === 'Overpriced'), all: fair.filter((r) => r.nailed)};
+    const ids = new Set(Object.values(groups).flatMap((g) => g.map((r) => r.id)));
+    const byPlayer = d3.group(hist.filter((h) => ids.has(+h.id) && +h.gw >= gw), (h) => +h.id);
+    const cum = new Map();
+    for (const [id, hs] of byPlayer) { let c = 0; const m = new Map(); for (const h of [...hs].sort((a, b) => a.gw - b.gw)) { c += +h.points; m.set(+h.gw, c); } cum.set(id, m); }
+    const out = [];
+    for (let t = gw; t <= Math.min(38, lastGw); t++) {
+      const ppm = (g) => d3.mean(g, (r) => (cum.get(r.id)?.get(t) ?? 0) / r.price);
+      out.push({gw: t, weeks: t - gw + 1, under: +ppm(groups.under).toFixed(2), all: +ppm(groups.all).toFixed(2), over: +ppm(groups.over).toFixed(2)});
+    }
+    return out;
+  }
+});
+
+dash.calc('rolling', {
+  title: 'Test repeated at every deadline from the chosen one',
+  description: 'For each deadline from the chosen gameweek to GW33: points per £m over the next six gameweeks for the 20 most underpriced, all, and 20 most overpriced regular starters, using the current formula inputs.',
+  inputs: ['fairAll', 'histS'],
+  fn: (fairAll, hist) => {
+    const lastGw = hist.reduce((m, h) => Math.max(m, +h.gw), 0);
+    const gw = Math.min(((v) => (v === undefined || v === null || v === '') ? 10 : Number(v))(dash.params().gw), fairAll.reduce((m, r) => Math.max(m, r.gw), 0));
+    const pts = new Map(); for (const h of hist) pts.set(+h.id + ':' + +h.gw, +h.points);
+    const next6 = (id, c) => { let s = 0; for (let t = c; t < c + 6 && t <= 38; t++) s += pts.get(id + ':' + t) ?? 0; return s; };
+    const byGw = d3.group(fairAll.filter((r) => r.nailed && r.gw >= gw && r.gw + 5 <= Math.min(38, lastGw)), (r) => r.gw);
+    const ppm = (g, c) => d3.mean(g, (r) => next6(r.id, c) / r.price);
+    return [...byGw].sort((a, b) => a[0] - b[0]).map(([c, rows]) => {
+      const s = [...rows].sort((a, b) => b.gap - a.gap);
+      return {gw: c, top: +ppm(s.slice(0, 20), c).toFixed(2), all: +ppm(rows, c).toFixed(2), bot: +ppm(s.slice(-20), c).toFixed(2)};
+    });
+  }
+});
+
+// controls: listen and set values only
+document.querySelectorAll('.fp [data-param]').forEach((el) => {
+  const k = el.dataset.param;
+  el.value = String(window.fpParam(k));
+  el.addEventListener(el.type === 'range' ? 'change' : 'change', () => dash.setParams({[k]: Number(el.value)}));
+  if (el.type === 'range') el.addEventListener('input', () => dash.draw('v-' + k));
+});
+document.querySelectorAll('.fp #reset').forEach((b) => b.addEventListener('click', () => {
+  dash.resetParams();
+  document.querySelectorAll('.fp [data-param]').forEach((el) => { el.value = String(window.fpParam(el.dataset.param)); });
+}));
+document.querySelectorAll('.fp #f-sort, .fp #f-pos, .fp #f-nailed').forEach((s) => s.addEventListener('change', () => { dash.draw('table'); dash.draw('tablecount'); dash.draw('scatter'); }));
+window.fpHind = () => !!document.querySelector('.fp #c-hind')?.checked;
+document.querySelectorAll('.fp #c-hind').forEach((c) => c.addEventListener('change', () => { ['histchart', 'histkey'].forEach((n) => dash.draw(n)); }));
+document.querySelectorAll('.fp [data-zoom]').forEach((b) => b.addEventListener('click', () => window.fpScatterZoom?.(b.dataset.zoom)));
+window.fpListRows = (data) => {
+  const pos = document.querySelector('.fp #f-pos')?.value || '';
+  const nailedOnly = document.querySelector('.fp #f-nailed')?.checked ?? true;
+  const sort = document.querySelector('.fp #f-sort')?.value || 'under';
+  const rows = data.filter((r) => (!nailedOnly || r.nailed) && (!pos || r.pos === pos));
+  return rows.sort((a, b) => sort === 'over' ? a.gap - b.gap : b.gap - a.gap);
+};
+
+const live = (k) => { const el = document.querySelector('.fp [data-param="' + k + '"]'); return el ? Number(el.value) : window.fpParam(k); };
+dash.draw('v-gw', (el) => { const want = live('gw'), got = window.fpGw(); el.textContent = 'GW' + Math.min(want, got > 0 && want > got ? got : want) + (want > got && dash.data('fair').status === 'ok' ? ' (latest)' : ''); });
+dash.draw('seasonnote', (el) => {
+  const s = window.fpSeason();
+  el.textContent = s === '2026-27' ? 'Live season: data through the last finished gameweek; points and backtests only cover games already played. Difficulty colours are estimated from team strength.'
+    : s === '2024-25' ? '2024/25 has no injury flags or defensive-contribution points (that rule began in 2025/26).' : 'Full 2025/26 season from your uploaded files.';
+});
+dash.draw('v-decay', (el) => { el.textContent = live('decay').toFixed(2); });
+dash.draw('v-repl', (el) => { el.textContent = Math.round(live('repl') * 100) + 'th'; });
+dash.draw('v-cap', (el) => { el.textContent = '×' + live('cap').toFixed(1); });
+dash.draw('v-risk', (el) => { el.textContent = Math.round(live('risk') * 100) + '%'; });
+
+const POS = ['GK', 'DEF', 'MID', 'FWD'];
+[0, 1, 2, 3].forEach((i) => dash.draw('sw' + i, (el) => { el.style.background = dash.colors[i]; }));
+window.fpCmp = () => { const c = dash.params().compare; return (Array.isArray(c) ? c : []).map(Number); };
+window.fpHColor = (order) => dash.colors[[0, 1, 2, 3][order] ?? 4];
+dash.draw('sw-top', (el) => { el.style.background = dash.colors[0]; });
+dash.draw('sw-bot', (el) => { el.style.background = dash.colors[3]; });
+
+dash.draw('takeaway', (el) => {
+  const f = dash.data('fair');
+  if (f.status !== 'ok' || !f.data.length) { el.textContent = f.status === 'error' ? 'The projections failed to load.' : '—'; return; }
+  const top = f.data[0], gw = window.fpGw();
+  const nailed = f.data.filter((r) => r.nailed);
+  const over = nailed.reduce((a, b) => (b.gap < a.gap ? b : a), nailed[0]);
+  const s = (txt, field, row) => { const b = document.createElement('b'); b.textContent = txt; b.dataset.source = 'fair'; b.dataset.field = field; b.dataset.where = 'id=' + row.id; return b; };
+  el.replaceChildren(
+    ('In ' + window.fpSeason().replace('-', '/') + ', at') + ' the GW' + gw + ' deadline, the most underpriced regular starter is ', s(top.name, 'name', top),
+    ' (fair price ', s(window.fpMoney(top.fair), 'fair', top), ' against FPL\u2019s ', s(window.fpMoney(top.price), 'price', top),
+    '). The most overpriced is ', s(over.name, 'name', over), ' (', s(window.fpMoney(over.fair), 'fair', over), ' against ', s(window.fpMoney(over.price), 'price', over), ').');
+});
+
+dash.draw('tablecount', (el) => {
+  const f = dash.data('fair');
+  el.textContent = f.status === 'ok' ? window.fpListRows(f.data).length + ' players' : '—';
+});
+
+dash.draw('table', (tb) => {
+  const f = dash.data('fair');
+  if (f.status === 'loading') return;
+  tb.classList.remove('dash-skeleton');
+  if (f.status !== 'ok') { const tr = document.createElement('tr'); const td = document.createElement('td'); td.colSpan = 9; td.className = 'err'; td.textContent = f.status === 'error' ? 'The projections failed to load.' : '—'; tr.append(td); tb.replaceChildren(tr); return; }
+  const rows = window.fpListRows(f.data);
+  const sel = window.fpParam('player');
+  tb.replaceChildren(...rows.map((r, i) => {
+    const tr = document.createElement('tr'); tr.dataset.key = String(r.id); if (r.id === sel) tr.className = 'sel';
+    const cells = [[String(i + 1), 'n pos'], [r.name], [r.pos, 'pos'], [r.team], [window.fpMoney(r.price), 'n'], [window.fpMoney(r.fair), 'n'],
+      [(r.gap >= 0 ? '+' : '−') + '£' + Math.abs(r.gap).toFixed(1) + 'm', 'n ' + (r.gap >= 0 ? 'good' : 'bad')], [r.W.toFixed(1), 'n'], [r.own.toFixed(1), 'n']];
+    for (const [t, c] of cells) { const td = document.createElement('td'); td.textContent = t; if (c) td.className = c; tr.append(td); }
+    tr.addEventListener('click', () => dash.setParams({player: r.id}));
+    return tr;
+  }));
+});
+
+dash.draw('scatter', {
+  mount: (el) => ({t: d3.zoomIdentity}),
+  update: (el, st) => {
+    const f = dash.data('fair');
+    if (f.status !== 'ok') { el.replaceChildren(); if (f.status === 'error') { const p = document.createElement('p'); p.className = 'err'; p.textContent = 'The projections failed to load.'; el.append(p); } return; }
+    const rows = window.fpListRows(f.data);
+    const W = el.clientWidth || 400, H = 360, m = {t: 10, r: 12, b: 34, l: 48};
+    el.replaceChildren();
+    if (!rows.length) return;
+    const max = Math.max(8, d3.max(rows, (r) => Math.max(r.price, r.fair)) + 0.5);
+    const x0 = d3.scaleLinear([3.5, max], [m.l, W - m.r]), y0 = d3.scaleLinear([3.5, max], [H - m.b, m.t]);
+    const svg = d3.select(el).append('svg').attr('viewBox', `0 0 ${W} ${H}`).attr('role', 'img').attr('aria-label', 'Zoomable scatter of fair price against FPL price');
+    const cid = 'fpclip' + Math.random().toString(36).slice(2, 8);
+    svg.append('clipPath').attr('id', cid).append('rect').attr('x', m.l).attr('y', m.t).attr('width', W - m.l - m.r).attr('height', H - m.t - m.b);
+    const gx = svg.append('g').attr('transform', `translate(0,${H - m.b})`);
+    const gy = svg.append('g').attr('transform', `translate(${m.l},0)`);
+    svg.append('text').attr('x', (m.l + W - m.r) / 2).attr('y', H - 4).attr('text-anchor', 'middle').text('FPL price');
+    const plot = svg.append('g').attr('clip-path', `url(#${cid})`);
+    const diag = plot.append('line').style('stroke', 'var(--cds-chart-reference)').style('stroke-dasharray', '4 3');
+    const dots = plot.append('g').selectAll('circle').data(rows).join('circle').attr('r', 4)
+      .style('fill', (r) => dash.colors[POS.indexOf(r.pos)]).style('opacity', 0.8).style('cursor', 'pointer');
+    const labels = plot.append('g');
+    const tip = window.fpTip(el);
+    const fmt = (d) => '£' + d3.format('.1~f')(d) + 'm';
+    const render = (t) => {
+      const x = t.rescaleX(x0), y = t.rescaleY(y0);
+      gx.call(d3.axisBottom(x).ticks(Math.max(3, Math.floor(W / 70))).tickFormat(fmt));
+      gy.call(d3.axisLeft(y).ticks(6).tickFormat(fmt));
+      diag.attr('x1', x(0)).attr('y1', y(0)).attr('x2', x(20)).attr('y2', y(20));
+      dots.attr('cx', (r) => x(r.price)).attr('cy', (r) => y(r.fair)).attr('r', Math.min(7, 4 * Math.sqrt(t.k)));
+      const inView = t.k >= 2 ? rows.filter((r) => x(r.price) >= m.l && x(r.price) <= W - m.r && y(r.fair) >= m.t && y(r.fair) <= H - m.b) : [];
+      labels.selectAll('text').data(inView.length <= 60 ? inView : [], (r) => r.id).join('text').attr('class', 'lbl')
+        .attr('x', (r) => x(r.price) + 6).attr('y', (r) => y(r.fair) + 3).text((r) => r.name);
+    };
+    const zoom = d3.zoom().scaleExtent([1, 12]).translateExtent([[m.l - 40, m.t - 40], [W - m.r + 40, H - m.b + 40]])
+      .extent([[m.l, m.t], [W - m.r, H - m.b]])
+      .on('zoom', (ev) => { st.t = ev.transform; tip.hidden = true; render(ev.transform); });
+    svg.call(zoom).on('dblclick.zoom', null);
+    svg.call(zoom.transform, st.t);
+    window.fpScatterZoom = (a) => {
+      if (a === 'reset') svg.transition().duration(250).call(zoom.transform, d3.zoomIdentity);
+      else svg.transition().duration(250).call(zoom.scaleBy, a === 'in' ? 1.6 : 1 / 1.6);
+    };
+    dots.on('mousemove', (ev, r) => { const [px, py] = d3.pointer(ev, el); tip.hidden = false; tip.textContent = `${r.name} (${r.team}, ${r.pos}) · FPL ${window.fpMoney(r.price)} · fair ${window.fpMoney(r.fair)}`; const tw = tip.offsetWidth || 260; tip.style.left = Math.max(0, Math.min(px + 10, W - tw - 4)) + 'px'; tip.style.top = Math.max(0, py - 30) + 'px'; })
+      .on('mouseleave', () => { tip.hidden = true; })
+      .on('click', (ev, r) => dash.setParams({player: r.id}));
+    el.append(tip);
+  }
+});
+
+dash.draw('player', (sel) => {
+  const p = dash.data('projS');
+  if (p.status !== 'ok') { sel.replaceChildren(new Option('Loading players…', '')); return; }
+  const seen = new Map();
+  for (const r of p.data) if (!seen.has(+r.id)) seen.set(+r.id, `${r.name} (${r.team}, ${r.pos})`);
+  const opts = [...seen].sort((a, b) => a[1].localeCompare(b[1])).map(([id, t]) => new Option(t, String(id)));
+  sel.replaceChildren(...opts);
+  const h = dash.data('fairHist');
+  sel.value = String(h.status === 'ok' && h.data.length ? h.data[0].id : window.fpParam('player'));
+  sel.onchange = () => { const id = Number(sel.value); dash.setParams({player: id, compare: window.fpCmp().filter((c) => c !== id)}); };
+});
+
+dash.draw('addcmp', (sel) => {
+  const p = dash.data('projS');
+  if (p.status !== 'ok') { sel.replaceChildren(new Option('Compare with…', '')); return; }
+  const seen = new Map();
+  for (const r of p.data) if (!seen.has(+r.id)) seen.set(+r.id, `${r.name} (${r.team}, ${r.pos})`);
+  const taken = new Set([window.fpParam('player'), ...window.fpCmp()]);
+  const full = window.fpCmp().length >= 3;
+  const opts = [...seen].filter(([id]) => !taken.has(id)).sort((a, b) => a[1].localeCompare(b[1])).map(([id, t]) => new Option(t, String(id)));
+  sel.replaceChildren(new Option(full ? 'Comparing the maximum of 4 players' : '+ Compare with…', ''), ...opts);
+  sel.value = ''; sel.disabled = full;
+  sel.onchange = () => { if (sel.value) dash.setParams({compare: [...window.fpCmp(), Number(sel.value)].slice(0, 3)}); };
+});
+
+dash.draw('histlegend', (el) => {
+  const f = dash.data('fairHist');
+  if (f.status !== 'ok') { el.replaceChildren(); return; }
+  const players = [...d3.group(f.data, (r) => r.order)].sort((a, b) => a[0] - b[0]).map(([o, rows]) => rows[0]);
+  el.replaceChildren(...players.map((r) => {
+    const span = document.createElement('span');
+    const sw = document.createElement('span'); sw.className = 'sw'; sw.style.background = window.fpHColor(r.order);
+    span.append(sw, `${r.name} (${r.team})`);
+    if (r.order > 0) {
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'btn'; b.style.padding = '0 6px'; b.style.marginLeft = '6px';
+      b.textContent = '×'; b.setAttribute('aria-label', 'Remove ' + r.name + ' from comparison');
+      b.onclick = () => dash.setParams({compare: window.fpCmp().filter((id) => id !== r.id)});
+      span.append(b);
+    }
+    return span;
+  }));
+});
+
+window.fpShown = () => { const on = new Set(); document.querySelectorAll('.fp [data-metric]').forEach((c) => { if (c.checked) on.add(c.dataset.metric); }); return on; };
+
+dash.draw('histkey', (el) => {
+  const on = window.fpShown();
+  const parts = [];
+  if (on.has('fair') || on.has('price') || on.has('gap')) parts.push('Top panel (£m): solid is fair price, dashed is FPL price, dotted is value gap. Fair above FPL means underpriced.');
+  if (on.has('points') || on.has('cum')) parts.push('Bottom panel: bars are points each gameweek, the line is total points so far (right axis when both show).');
+  if (!window.fpHind()) parts.push('Showing only what was known at the GW' + window.fpGw() + ' deadline; tick hindsight above to see the rest of the season.');
+  el.textContent = parts.length ? parts.join(' ') : 'Tick at least one measure to show.';
+});
+
+document.querySelectorAll('.fp [data-metric]').forEach((c) => c.addEventListener('change', () => { dash.draw('histchart'); dash.draw('histkey'); }));
+
+dash.draw('histchart', (el) => {
+  let f = dash.data('fairHist');
+  if (f.status !== 'ok') { el.replaceChildren(); if (f.status === 'error') { const p = document.createElement('p'); p.className = 'err'; p.textContent = 'The history failed to load.'; el.append(p); } return; }
+  el.replaceChildren();
+  if (!f.data.length) { const p = document.createElement('p'); p.className = 'hint'; p.textContent = 'No projections for this player.'; el.append(p); return; }
+  const on = window.fpShown();
+  const gwNow = window.fpGw();
+  if (!window.fpHind()) f = {...f, data: f.data.filter((r) => r.gw <= gwNow).map((r) => r.gw === gwNow ? {...r, points: 0, cum_points: r.cum_points - r.points} : r)};
+  const moneyKeys = ['fair', 'price', 'gap'].filter((k) => on.has(k));
+  const showPts = on.has('points'), showCum = on.has('cum');
+  if (!moneyKeys.length && !showPts && !showCum) return;
+  const groups = [...d3.group(f.data, (r) => r.order)].sort((a, b) => a[0] - b[0]);
+  const n = groups.length;
+  const W = el.clientWidth || 600, m = {l: 52, r: showPts && showCum ? 44 : 14};
+  const x = d3.scaleLinear([1.5, 38.5], [m.l, W - m.r]);
+  const gw = window.fpGw();
+  const money = (v) => (v < 0 ? '−£' : '£') + Math.abs(v).toFixed(1) + 'm';
+  const DASH = {fair: null, price: '6 4', gap: '1.5 3'};
+  const names = groups.map(([, r]) => r[0].name).join(', ');
+  const both = moneyKeys.length > 0 && (showPts || showCum);
+  const panels = [];
+  const mkPanel = (h, label, bottomAxis) => {
+    const t = document.createElement('div'); t.className = 'panel-title'; t.textContent = label; el.append(t);
+    const svg = d3.select(el).append('svg').attr('viewBox', `0 0 ${W} ${h}`).attr('role', 'img');
+    const top = 8, bot = h - (bottomAxis ? 26 : 8);
+    svg.append('line').attr('x1', x(gw)).attr('x2', x(gw)).attr('y1', top).attr('y2', bot).style('stroke', 'var(--cds-chart-reference)').style('stroke-dasharray', '2 3');
+    if (bottomAxis) svg.append('g').attr('transform', `translate(0,${bot})`).call(d3.axisBottom(x).ticks(Math.max(4, Math.floor(W / 60))).tickFormat((d) => 'GW' + d));
+    const p = {svg, top, bot}; panels.push(p); return p;
+  };
+
+  if (moneyKeys.length) {
+    const p = mkPanel(both ? 230 : 300, 'Price (£m)', !both);
+    p.svg.attr('aria-label', `${moneyKeys.join(', ')} by gameweek for ${names}`);
+    const vals = f.data.flatMap((r) => moneyKeys.map((k) => r[k]));
+    let lo = d3.min(vals), hi = d3.max(vals);
+    if (moneyKeys.includes('gap')) { lo = Math.min(lo, 0); hi = Math.max(hi, 0); }
+    const pad = (hi - lo) * 0.08 || 1;
+    const y = d3.scaleLinear([lo - pad, hi + pad], [p.bot, p.top]);
+    p.svg.append('g').attr('transform', `translate(${m.l},0)`).call(d3.axisLeft(y).ticks(5).tickFormat(money));
+    if (moneyKeys.includes('gap')) p.svg.append('line').attr('x1', m.l).attr('x2', W - m.r).attr('y1', y(0)).attr('y2', y(0)).style('stroke', 'var(--cds-chart-reference)');
+    for (const [order, rows] of groups) for (const k of moneyKeys)
+      p.svg.append('path').datum(rows).attr('d', d3.line().x((r) => x(r.gw)).y((r) => y(r[k]))).style('fill', 'none')
+        .style('stroke', window.fpHColor(order)).style('stroke-width', k === 'fair' ? 2.2 : 1.6).style('stroke-dasharray', DASH[k]);
+  }
+
+  if (showPts || showCum) {
+    const label = showPts && showCum ? 'Points: each gameweek (bars, left axis) and season total (line, right axis)' : showPts ? 'Points each gameweek' : 'Total points so far';
+    const p = mkPanel(both ? 170 : 300, label, true);
+    p.svg.attr('aria-label', `Points by gameweek for ${names}`);
+    if (showPts) {
+      const y = d3.scaleLinear([Math.min(0, d3.min(f.data, (r) => r.points)), Math.max(10, d3.max(f.data, (r) => r.points))], [p.bot, p.top]);
+      p.svg.append('g').attr('transform', `translate(${m.l},0)`).call(d3.axisLeft(y).ticks(4));
+      const slot = (x(3) - x(2)) * 0.8, bw = Math.max(1.5, slot / n);
+      for (const [order, rows] of groups)
+        p.svg.append('g').selectAll('rect').data(rows).join('rect')
+          .attr('x', (r) => x(r.gw) - slot / 2 + order * bw).attr('width', Math.max(1, bw - 0.5))
+          .attr('y', (r) => y(Math.max(0, r.points))).attr('height', (r) => Math.abs(y(0) - y(r.points)))
+          .style('fill', window.fpHColor(order)).style('opacity', showCum ? 0.55 : 0.85);
+    }
+    if (showCum) {
+      const y = d3.scaleLinear([0, Math.max(10, d3.max(f.data, (r) => r.cum_points)) * 1.05], [p.bot, p.top]);
+      p.svg.append('g').attr('transform', `translate(${showPts ? W - m.r : m.l},0)`).call(showPts ? d3.axisRight(y).ticks(4) : d3.axisLeft(y).ticks(4));
+      for (const [order, rows] of groups)
+        p.svg.append('path').datum(rows).attr('d', d3.line().x((r) => x(r.gw)).y((r) => y(r.cum_points))).style('fill', 'none')
+          .style('stroke', window.fpHColor(order)).style('stroke-width', 2.2);
+    }
+  }
+
+  const tip = window.fpTip(el);
+  const hovers = panels.map((p) => p.svg.append('line').style('stroke', 'var(--cds-chart-reference)').attr('y1', p.top).attr('y2', p.bot).style('opacity', 0));
+  for (const p of panels) {
+    p.svg.append('rect').attr('x', m.l).attr('y', p.top).attr('width', W - m.l - m.r).attr('height', p.bot - p.top).style('fill', 'transparent')
+      .on('mousemove', (ev) => {
+        const [px, py] = d3.pointer(ev, el);
+        const [sx] = d3.pointer(ev, p.svg.node());
+        const g = Math.round(x.invert(sx));
+        const at = groups.map(([, rows]) => rows.find((d) => d.gw === g)).filter(Boolean);
+        if (!at.length) return;
+        hovers.forEach((h) => h.attr('x1', x(g)).attr('x2', x(g)).style('opacity', 1));
+        const lines = at.map((r) => {
+          const bits = [];
+          if (on.has('fair')) bits.push('fair ' + window.fpMoney(r.fair));
+          if (on.has('price')) bits.push('FPL ' + window.fpMoney(r.price));
+          if (on.has('gap')) bits.push('gap ' + money(r.gap));
+          if (showPts) bits.push(r.points + ' pts');
+          if (showCum) bits.push(r.cum_points + ' total');
+          return `${r.name}: ${bits.join(' · ')}`;
+        });
+        tip.hidden = false;
+        tip.replaceChildren(...['GW' + g, ...lines].map((t, i) => { const d = document.createElement('div'); d.textContent = t; if (i === 0) d.style.fontWeight = '600'; return d; }));
+        const tw = tip.offsetWidth || 300;
+        tip.style.left = Math.max(0, Math.min(px + 12, el.clientWidth - tw - 4)) + 'px';
+        tip.style.top = Math.max(0, py - 24 - 16 * lines.length) + 'px';
+      })
+      .on('mouseleave', () => { tip.hidden = true; hovers.forEach((h) => h.style('opacity', 0)); });
+  }
+  el.append(tip);
+});
+
+dash.draw('fxhead', (el) => {
+  const g = window.fpGw();
+  const tr = document.createElement('tr'); const th0 = document.createElement('th'); th0.textContent = 'Team'; tr.append(th0);
+  for (let k = 0; k < 6; k++) { if (g + k > 38) break; const th = document.createElement('th'); th.textContent = 'GW' + (g + k); th.style.textAlign = 'center'; tr.append(th); }
+  el.replaceChildren(tr);
+});
+
+dash.draw('fxbody', (tb) => {
+  const f = dash.data('fixS');
+  if (f.status === 'loading') return;
+  tb.classList.remove('dash-skeleton');
+  if (f.status !== 'ok') { const tr = document.createElement('tr'); const td = document.createElement('td'); td.className = 'err'; td.textContent = f.status === 'error' ? 'The fixtures failed to load.' : '—'; tr.append(td); tb.replaceChildren(tr); return; }
+  const g = window.fpGw();
+  const rows = f.data.filter((r) => +r.cutoff === g);
+  const byTeam = d3.group(rows, (r) => r.team);
+  const score = (t) => d3.sum(byTeam.get(t), (r) => +r.xg_for - +r.xg_against);
+  const teams = [...byTeam.keys()].sort((a, b) => score(b) - score(a));
+  const col = (fdr) => fdr == null ? 'transparent' : fdr <= 2 ? 'color-mix(in srgb, var(--color-ok) 35%, transparent)' : fdr === 3 ? 'color-mix(in srgb, var(--color-fg-muted) 15%, transparent)' : fdr === 4 ? 'color-mix(in srgb, var(--color-bad) 25%, transparent)' : 'color-mix(in srgb, var(--color-bad) 45%, transparent)';
+  tb.replaceChildren(...teams.map((t) => {
+    const tr = document.createElement('tr'); const td0 = document.createElement('td'); td0.textContent = t; tr.append(td0);
+    for (let k = 0; k < 6; k++) {
+      const gw = g + k; if (gw > 38) break;
+      const td = document.createElement('td'); const fx = byTeam.get(t).filter((r) => +r.gw === gw);
+      if (!fx.length) { td.textContent = 'Blank'; td.className = 'pos'; }
+      for (const r of fx) {
+        const d = document.createElement('div'); d.className = 'cell'; d.style.background = col(r.fdr == null ? null : +r.fdr);
+        d.append(r.opp + ' (' + (+r.home ? 'H' : 'A') + ')');
+        const s = document.createElement('small'); s.textContent = (+r.xg_for).toFixed(1) + '–' + (+r.xg_against).toFixed(1); d.append(s);
+        td.append(d);
+      }
+      tr.append(td);
+    }
+    return tr;
+  }));
+});
+
+
+dash.draw('fwdsummary', (el) => {
+  const f = dash.data('forward');
+  if (f.status === 'ok' && !f.data.length) { el.textContent = 'No games have been played after the GW' + window.fpGw() + ' deadline yet, so there are no results to check. Pick an earlier deadline to test the formula.'; return; }
+  if (f.status !== 'ok') { el.textContent = f.status === 'error' ? 'The data failed to load.' : '—'; return; }
+  const gw = window.fpGw();
+  const six = f.data.find((r) => r.weeks === Math.min(6, f.data.length)) || f.data[f.data.length - 1];
+  const end = f.data[f.data.length - 1];
+  const mk = (txt, row, field) => { const b = document.createElement('b'); b.textContent = txt; b.dataset.source = 'forward'; b.dataset.field = field; b.dataset.where = 'gw=' + row.gw; return b; };
+  const pct = (a, b) => (b > 0 ? Math.round((a / b - 1) * 100) : 0);
+  const p6 = pct(six.under, six.all);
+  el.replaceChildren(
+    `Picking the 20 most underpriced players at the GW${gw} deadline returned `, mk(six.under.toFixed(2), six, 'under'),
+    ` points per £m over the next ${six.weeks} gameweek${six.weeks > 1 ? 's' : ''}, against `, mk(six.all.toFixed(2), six, 'all'),
+    ` for all regular starters (${p6 >= 0 ? p6 + '% better' : Math.abs(p6) + '% worse'}) and `, mk(six.over.toFixed(2), six, 'over'),
+    ' for the most overpriced. ' + (end.gw === 38 ? 'By the end of the season (GW38)' : 'Through GW' + end.gw + ', the latest played,') + ' it was ', mk(end.under.toFixed(2), end, 'under'),
+    ' against ', mk(end.all.toFixed(2), end, 'all'), ' and ', mk(end.over.toFixed(2), end, 'over'), '.');
+});
+
+dash.draw('fwdchart', (el) => {
+  const f = dash.data('forward');
+  if (f.status !== 'ok') { el.replaceChildren(); if (f.status === 'error') { const p = document.createElement('p'); p.className = 'err'; p.textContent = 'The data failed to load.'; el.append(p); } return; }
+  const rows = f.data;
+  el.replaceChildren();
+  if (!rows.length) return;
+  const W = el.clientWidth || 600, H = 260, m = {t: 10, r: 12, b: 30, l: 40};
+  const gw = window.fpGw();
+  const x = d3.scaleLinear([gw - 0.5, Math.max(gw + 1, 38) + 0.5], [m.l, W - m.r]);
+  const y = d3.scaleLinear([0, Math.max(1, d3.max(rows, (r) => Math.max(r.under, r.all, r.over))) * 1.08], [H - m.b, m.t]);
+  const svg = d3.select(el).append('svg').attr('viewBox', `0 0 ${W} ${H}`).attr('role', 'img').attr('aria-label', `Cumulative points per million after the GW${gw} deadline for underpriced, all and overpriced players`);
+  svg.append('g').attr('transform', `translate(0,${H - m.b})`).call(d3.axisBottom(x).ticks(Math.min(rows.length, Math.max(4, Math.floor(W / 60)))).tickFormat((d) => Number.isInteger(d) ? 'GW' + d : ''));
+  svg.append('g').attr('transform', `translate(${m.l},0)`).call(d3.axisLeft(y).ticks(5));
+  if (gw + 5 <= 38) svg.append('line').attr('x1', x(gw + 5.5)).attr('x2', x(gw + 5.5)).attr('y1', m.t).attr('y2', H - m.b).style('stroke', 'var(--cds-chart-reference)').style('stroke-dasharray', '2 3');
+  const series = [['under', dash.colors[0]], ['all', 'var(--cds-chart-muted)'], ['over', dash.colors[3]]];
+  for (const [k, c] of series) {
+    svg.append('path').datum(rows).attr('d', d3.line().x((r) => x(r.gw)).y((r) => y(r[k]))).style('fill', 'none').style('stroke', c).style('stroke-width', 2);
+    if (rows.length === 1) svg.append('circle').attr('cx', x(rows[0].gw)).attr('cy', y(rows[0][k])).attr('r', 3.5).style('fill', c);
+  }
+  const tip = window.fpTip(el);
+  svg.append('rect').attr('x', m.l).attr('y', m.t).attr('width', W - m.l - m.r).attr('height', H - m.t - m.b).style('fill', 'transparent')
+    .on('mousemove', (ev) => { const [px, py] = d3.pointer(ev, el); const g = Math.round(x.invert(px)); const r = rows.find((d) => d.gw === g); if (!r) return; tip.hidden = false; tip.textContent = `GW${gw}–GW${g} (${r.weeks} GW): underpriced ${r.under.toFixed(2)} · all ${r.all.toFixed(2)} · overpriced ${r.over.toFixed(2)} pts per £m`; const tw = tip.offsetWidth || 360; tip.style.left = Math.max(0, Math.min(px + 10, W - tw - 4)) + 'px'; tip.style.top = Math.max(0, py - 34) + 'px'; })
+    .on('mouseleave', () => { tip.hidden = true; });
+  el.append(tip);
+});
+
+dash.draw('pickstable', (tb) => {
+  const f = dash.data('picks');
+  if (f.status !== 'ok') { tb.replaceChildren(); return; }
+  tb.replaceChildren(...f.data.map((r) => {
+    const tr = document.createElement('tr'); tr.dataset.key = String(r.id);
+    const cells = [[r.group, r.group === 'Underpriced' ? 'good' : 'bad'], [r.name], [r.pos, 'pos'], [r.team], [window.fpMoney(r.price), 'n'], [window.fpMoney(r.fair), 'n'], [String(r.pts6), 'n'], [String(r.ptsrest), 'n']];
+    for (const [t, c] of cells) { const td = document.createElement('td'); td.textContent = t; if (c) td.className = c; tr.append(td); }
+    tr.addEventListener('click', () => dash.setParams({player: r.id}));
+    return tr;
+  }));
+});
+
+dash.draw('valsummary', (el) => {
+  const v = dash.data('rolling');
+  if (v.status !== 'ok') { el.textContent = v.status === 'error' ? 'The backtest failed to load.' : '—'; return; }
+  const rows = v.data;
+  if (!rows.length) { el.textContent = window.fpSeason() === '2026-27' ? 'No six-gameweek window after the GW' + window.fpGw() + ' deadline has finished yet. Pick a deadline at least six gameweeks before the latest played gameweek.' : 'After GW33 there are fewer than six gameweeks left, so this test has no deadlines to run.'; return; }
+  const mean = (k) => d3.mean(rows, (r) => r[k]).toFixed(2);
+  const beat = rows.filter((r) => r.top > r.all).length;
+  el.textContent = `Across ${rows.length} deadline${rows.length > 1 ? 's' : ''} (GW${rows[0].gw}–GW${rows[rows.length - 1].gw}): underpriced picks scored ${mean('top')} pts per £m, all regular starters ${mean('all')}, overpriced picks ${mean('bot')}. Underpriced picks beat the average at ${beat} of ${rows.length}.`;
+});
+
+dash.draw('valchart', (el) => {
+  const v = dash.data('rolling');
+  if (v.status !== 'ok') { el.replaceChildren(); if (v.status === 'error') { const p = document.createElement('p'); p.className = 'err'; p.textContent = 'The backtest failed to load.'; el.append(p); } return; }
+  const gwNow = window.fpGw();
+  const rows = v.data;
+  el.replaceChildren();
+  if (!rows.length) { const p = document.createElement('p'); p.className = 'hint'; p.textContent = 'No deadlines with six gameweeks left after GW' + gwNow + '.'; el.append(p); return; }
+  const W = el.clientWidth || 600, H = 260, m = {t: 10, r: 12, b: 30, l: 40};
+  const x = d3.scaleLinear([gwNow - 0.5, Math.max(gwNow + 1, 33) + 0.5], [m.l, W - m.r]);
+  const y = d3.scaleLinear([Math.min(1.5, d3.min(rows, (r) => r.bot) - 0.2), Math.max(5.5, d3.max(rows, (r) => r.top) + 0.3)], [H - m.b, m.t]);
+  const svg = d3.select(el).append('svg').attr('viewBox', `0 0 ${W} ${H}`).attr('role', 'img').attr('aria-label', `Points per million over the next six gameweeks at each deadline from GW${gwNow}`);
+  svg.append('g').attr('transform', `translate(0,${H - m.b})`).call(d3.axisBottom(x).ticks(Math.min(rows.length + 1, Math.max(4, Math.floor(W / 60)))).tickFormat((d) => Number.isInteger(d) ? 'GW' + d : ''));
+  svg.append('g').attr('transform', `translate(${m.l},0)`).call(d3.axisLeft(y).ticks(5));
+  const series = [['top', dash.colors[0]], ['all', 'var(--cds-chart-muted)'], ['bot', dash.colors[3]]];
+  for (const [k, c] of series) {
+    svg.append('path').datum(rows).attr('d', d3.line().x((r) => x(r.gw)).y((r) => y(r[k]))).style('fill', 'none').style('stroke', c).style('stroke-width', 2);
+    if (rows.length <= 3) svg.append('g').selectAll('circle').data(rows).join('circle').attr('cx', (r) => x(r.gw)).attr('cy', (r) => y(r[k])).attr('r', 3.5).style('fill', c);
+  }
+  const tip = window.fpTip(el);
+  svg.append('rect').attr('x', m.l).attr('y', m.t).attr('width', W - m.l - m.r).attr('height', H - m.t - m.b).style('fill', 'transparent')
+    .on('mousemove', (ev) => { const [px, py] = d3.pointer(ev, el); const g = Math.round(x.invert(px)); const r = rows.find((d) => d.gw === g); if (!r) return; tip.hidden = false; tip.textContent = `Picked at GW${g}, scored GW${g}–${Math.min(38, g + 5)}: underpriced ${r.top.toFixed(2)} · all ${r.all.toFixed(2)} · overpriced ${r.bot.toFixed(2)} pts per £m`; const tw = tip.offsetWidth || 380; tip.style.left = Math.max(0, Math.min(px + 10, W - tw - 4)) + 'px'; tip.style.top = Math.max(0, py - 34) + 'px'; })
+    .on('mouseleave', () => { tip.hidden = true; });
+  el.append(tip);
+});
+</script>
+
+</div>
+<footer class="site">Data: Fantasy Premier League via the public <a href="https://github.com/olbauday/FPL-Elo-Insights">FPL-Elo-Insights</a> project and the <a href="https://github.com/vaastav/Fantasy-Premier-League">vaastav FPL data mirror</a>. Fair prices are model estimates, not FPL figures. Not affiliated with the Premier League or FPL.</footer>
+</body>
+</html>
